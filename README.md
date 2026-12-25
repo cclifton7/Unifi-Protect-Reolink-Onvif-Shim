@@ -110,7 +110,7 @@ Everything below runs **on the UniFi console** over SSH, except copying the file
 
 ### 0. Prerequisites
 - The camera is already **adopted in Protect** as a third-party ONVIF camera. ONVIF must be enabled on the camera (Reolink default port **8000**), and Protect needs the camera's credentials.
-- The camera has a **fixed IP**: create a DHCP reservation in UniFi Network. The shim is configured by IP.
+- The camera has a **fixed IP** (a DHCP reservation). The shim is configured by IP, and if the camera's address changes it **silently stops working**: Protect follows the camera to its new IP and talks to it directly, so motion stops but nothing logs an error. A normal lease can change without you noticing, for example after a UniFi OS update or a long power cut. To reserve it: UniFi Network → **Client Devices** → click the camera → **Settings** → enable **Fixed IP Address** and enter the IP the camera has now. Reboot the camera afterwards so it picks up the reserved address.
 - Protect **7.1.55 or newer** (Protect → Settings → Control Plane / About).
 - The console running Protect supports iptables NAT. **UNVR and UNVR Pro don't** (see [Compatibility](#compatibility)). To check, run `iptables -t nat -S OUTPUT` on the console. It should print `-P OUTPUT ACCEPT` and not an error.
 
@@ -237,13 +237,16 @@ Credentials go in `/data/onvif-shim/camera.env` (created in Step 5), never in `s
 
 **Firmware updates:** UniFi OS updates can wipe the systemd units in `/etc` and the firewall rules. Your files in `/data` survive. If motion stops after an update, re-run `install.sh`. SSH keys may also need re-adding with `ssh-copy-id`.
 
-**Camera IP change / adding a camera:** update `SHIM_CAM_HOSTS`, restart, and update the camera's address in Protect.
+**Camera IP change:** the easiest fix is to put the camera back on its old address. Set a DHCP reservation for the old IP (see [Prerequisites](#0-prerequisites)) and reboot the camera. Protect notices the move by itself (`IP address changed for adopted camera` in `cameras.thirdParty.log`) and resubscribes within a minute or two. Nothing on the shim needs changing. To use the new IP instead, reserve that IP, set it in `SHIM_CAM_HOSTS`, and restart.
+
+**Adding a camera:** give it a DHCP reservation first, add its IP to the end of `SHIM_CAM_HOSTS`, and restart.
 
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
 |---|---|
 | `circuit-breaker fired` still appearing | The shim isn't in the path. Check `systemctl is-active onvif-shim` and that the DNAT rule exists. Run `sh /data/onvif-shim/rule.sh ensure`. |
+| Motion stopped, but the shim is running and its log is quiet (hourly `stats:` lines show `'requests'` no longer going up) | The camera's IP has probably changed, so Protect is bypassing the shim. Compare the IP Protect is using (`grep MAC /srv/unifi-protect/logs/cameras.thirdParty.log \| tail -1`, replacing MAC with the camera's MAC in capitals with no colons) with `SHIM_CAM_HOSTS`. Fix it with a DHCP reservation for the old IP and a camera reboot, or point `SHIM_CAM_HOSTS` at the new IP. See [Camera IP change](#day-to-day-operation). |
 | Shim log shows no `event arrived` lines during a walk-test | The camera isn't sending AI events. Check that detection is enabled in the Reolink app and the camera is sending ONVIF events. Try `SHIM_MOTION_MODE=passthrough` to use pixel motion. |
 | `motion ON` in the shim log but no event in Protect | Check motion detection is enabled for the camera in Protect, then check `/srv/unifi-protect/logs/events.cameras.log`. |
 | `event snapshot attempt … failed` | HTTP isn't enabled on the camera, the credentials are wrong (`camera.env`), or the camera's snapshot service briefly stalled (it retries 3×; Protect then falls back to its normal snapshot). |
